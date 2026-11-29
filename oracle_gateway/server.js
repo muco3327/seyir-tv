@@ -28,17 +28,21 @@ const https = require('https');
 
 const { URL } = require('url');
 
-
+const scanLock = require('./scan_lock');
 
 const app = express();
 
-
-
 app.use(cors());
 
+app.use(express.json({ limit: '2mb' }));
 
-
-app.use(express.json());
+// Guard against malformed client body encodings/JSON so bots don't spam uncaught errors
+app.use((err, req, res, next) => {
+    if (err && (err.status === 400 || err.statusCode === 400 || err.type === 'encoding.unsupported' || err.type === 'entity.parse.failed')) {
+        return res.status(400).json({ error: 'Invalid request body' });
+    }
+    return next(err);
+});
 
 
 
@@ -1781,41 +1785,22 @@ app.post('/api/user/favorites/toggle', async (req, res) => {
 
 
 app.get('/api/channels/reload', (req, res) => {
-
-
-
     try {
-
-
-
         const p = path.join(__dirname, 'verified_channels.json');
-
-
-
         if (fs.existsSync(p)) {
-
-
-
             const raw = fs.readFileSync(p, 'utf-8');
-
-
-
-            curatedChannels = JSON.parse(raw);
-
-
-
-            console.log(`[GATEWAY] In-memory channels reloaded. Total: ${curatedChannels.length}`);
-
-
-
+            curatedChannels = sortChannels(JSON.parse(raw));
+            manifestCache.clear();
+            verifiedHlsCache.clear();
+            activeChannelSources.clear();
+            for (const ch of curatedChannels) {
+                if (ch.urls && ch.urls.length > 0) {
+                    channelStatus[ch.id] = { online: true, checkedAt: Date.now(), workingCount: 1, primary: ch.urls[0] };
+                }
+            }
+            console.log(`[GATEWAY] In-memory channels reloaded and cache purged. Total: ${curatedChannels.length}`);
             return res.json({ success: true, count: curatedChannels.length, timestamp: Date.now() });
-
-
-
         }
-
-
-
     } catch (e) {
 
 
@@ -1890,189 +1875,251 @@ const DL_STREAM_MAP = {
 
 
 
+const ANDRO_SPORTS_MAP = {
+    beinsports1: 'https://andro.evrenesoglu101.click/checklist/androstreamlivebs1.m3u8',
+    beinsports2: 'https://andro.evrenesoglu101.click/checklist/androstreamlivebs2.m3u8',
+    beinsports3: 'https://andro.evrenesoglu101.click/checklist/androstreamlivebs3.m3u8',
+    beinsports4: 'https://andro.evrenesoglu101.click/checklist/androstreamlivebs4.m3u8',
+    beinsports5: 'https://andro.evrenesoglu101.click/checklist/androstreamlivebs5.m3u8',
+    ssport1: 'https://andro.evrenesoglu101.click/checklist/androstreamlivess1.m3u8',
+    ssport2: 'https://andro.evrenesoglu101.click/checklist/androstreamlivess2.m3u8',
+    aspor: 'https://andro.evrenesoglu101.click/checklist/androstreamliveas.m3u8',
+    smartspor1: 'https://andro.evrenesoglu101.click/checklist/androstreamlivesm1.m3u8',
+    smartspor2: 'https://andro.evrenesoglu101.click/checklist/androstreamlivesm2.m3u8',
+    tivibuspor1: 'https://andro.evrenesoglu101.click/checklist/androstreamlivetb1.m3u8',
+    tivibuspor2: 'https://andro.evrenesoglu101.click/checklist/androstreamlivetb2.m3u8',
+    tivibuspor3: 'https://andro.evrenesoglu101.click/checklist/androstreamlivetb3.m3u8',
+    tivibuspor4: 'https://andro.evrenesoglu101.click/checklist/androstreamlivetb4.m3u8'
+};
+
+const ZEUS_SPORTS_MAP = {
+    beinsports1: 'https://zeus645423.cfd/b1/index.txt',
+    beinsports2: 'https://zeus645423.cfd/b2/index.txt',
+    beinsports3: 'https://zeus645423.cfd/b3/index.txt',
+    beinsports4: 'https://zeus645423.cfd/b4/index.txt',
+    beinsports5: 'https://zeus645423.cfd/b5/index.txt',
+    beinsportsmax1: 'https://zeus645423.cfd/b1max/index.txt',
+    beinsportsmax2: 'https://zeus645423.cfd/b2max/index.txt',
+    ssport1: 'https://zeus645423.cfd/s1/index.txt',
+    ssport2: 'https://zeus645423.cfd/s2/index.txt',
+    tivibuspor1: 'https://zeus645423.cfd/tivibu1/index.txt',
+    tivibuspor2: 'https://zeus645423.cfd/tivibu2/index.txt',
+    tivibuspor3: 'https://zeus645423.cfd/tivibu3/index.txt'
+};
+
+const RESTREAM_SPORTS_MAP = {
+    beinsports1: 'http://31.43.191.125:8080/live/restream/restream/141359.m3u8',
+    beinsports2: 'http://31.43.191.125:8080/live/restream/restream/141363.m3u8',
+    beinsports3: 'http://31.43.191.125:8080/live/restream/restream/141365.m3u8',
+    beinsports4: 'http://31.43.191.125:8080/live/restream/restream/141366.m3u8',
+    ssport1: 'http://31.43.191.125:8080/restream/restream/141402',
+    ssport2: 'http://31.43.191.125:8080/restream/restream/141399',
+    smartspor1: 'http://31.43.191.125:8080/restream/restream/141418',
+    smartspor2: 'http://31.43.191.125:8080/restream/restream/141422',
+    eurosport2: 'http://31.43.191.125:8080/restream/restream/141379',
+    fbtv: 'http://31.43.191.125:8080/restream/restream/141395'
+};
+
 async function resolveJitStream(channelId, forceFresh = false) {
-
-    const aid = SPORTS_RESOLVE_MAP[channelId];
-
-    if (!aid) return null;
-
-
+    if (channelId === 'trt1') return 'https://tv-trt1.medya.trt.com.tr/master_1080.m3u8';
+    if (channelId === 'trtspor') return 'https://trt.daioncdn.net/trtspor/master.m3u8?app=web';
 
     if (!forceFresh) {
-
         const cached = jitStreamCache.get(channelId);
-
         if (cached && Date.now() < cached.expires) {
-
             return cached.url;
-
         }
-
     }
 
-
-
-    // Provider 1: teletv15
-
-    try {
-
-        const resp = await axios.get(`https://teletv15.top/load/yayinlink.php?id=${aid}`, {
-
-            timeout: 4500,
-
-            headers: { 'User-Agent': 'Mozilla/5.0' },
-
-            httpAgent,
-
-            httpsAgent
-
-        });
-
-        if (resp.status === 200 && resp.data && resp.data.deismackanal) {
-
-            const freshUrl = resp.data.deismackanal;
-
-            jitStreamCache.set(channelId, { url: freshUrl, expires: Date.now() + 8 * 60 * 1000 });
-
-            // ch.urls kept clean, no token pollution
-
-            console.log(`[JIT] Resolved live stream for ${channelId} via primary: ${freshUrl.substring(0, 50)}...`);
-
-            return freshUrl;
-
-        }
-
-    } catch (e) {
-
-        console.warn(`[JIT] Primary resolve failed for ${channelId}:`, e.message);
-
-    }
-
-
-
-    // Provider 2: cfbu247 fallback
-
-    if (DL_STREAM_MAP[channelId]) {
-
+    // Provider 0: Andro VIP live HLS (segment-verified)
+    if (ANDRO_SPORTS_MAP[channelId]) {
         try {
-
-            const dlResp = await axios.get(`https://chat.cfbu247.sbs/api/resolve-dlstream/${DL_STREAM_MAP[channelId]}`, {
-
-                timeout: 4500,
-
-                headers: { 'Origin': 'https://tvnow247.top', 'User-Agent': 'Mozilla/5.0' },
-
-                httpAgent,
-
-                httpsAgent
-
-            });
-
-            if (dlResp.status === 200 && dlResp.data && dlResp.data.m3u8) {
-
-                const freshUrl = dlResp.data.m3u8;
-
-                jitStreamCache.set(channelId, { url: freshUrl, expires: Date.now() + 5 * 60 * 1000 });
-
-                // ch.urls kept clean, no token pollution
-
-                console.log(`[JIT] Resolved live stream for ${channelId} via fallback dlstream.`);
-
-                return freshUrl;
-
+            const androUrl = ANDRO_SPORTS_MAP[channelId];
+            if (await testStreamUrl(androUrl, 2500)) {
+                jitStreamCache.set(channelId, { url: androUrl, expires: Date.now() + 8 * 60 * 1000 });
+                console.log(`[JIT] Resolved live stream for ${channelId} via Andro: ${androUrl}`);
+                return androUrl;
             }
-
-        } catch (e) {
-
-            console.warn(`[JIT] Fallback dlstream failed for ${channelId}:`, e.message);
-
-        }
-
+        } catch (e) {}
     }
 
+    // Provider 1: Zeus live HLS (no Referer, segment-verified)
+    if (ZEUS_SPORTS_MAP[channelId]) {
+        try {
+            const zeusUrl = ZEUS_SPORTS_MAP[channelId];
+            if (await testStreamUrl(zeusUrl, 2500)) {
+                jitStreamCache.set(channelId, { url: zeusUrl, expires: Date.now() + 8 * 60 * 1000 });
+                console.log(`[JIT] Resolved live stream for ${channelId} via Zeus: ${zeusUrl}`);
+                return zeusUrl;
+            }
+        } catch (e) {}
+    }
 
+    // Provider 2: Restream VIP HLS/TS
+    if (RESTREAM_SPORTS_MAP[channelId]) {
+        try {
+            const restreamUrl = RESTREAM_SPORTS_MAP[channelId];
+            if (await testStreamUrl(restreamUrl, 2500)) {
+                jitStreamCache.set(channelId, { url: restreamUrl, expires: Date.now() + 8 * 60 * 1000 });
+                console.log(`[JIT] Resolved live stream for ${channelId} via Restream: ${restreamUrl}`);
+                return restreamUrl;
+            }
+        } catch (e) {}
+    }
+
+    const aid = SPORTS_RESOLVE_MAP[channelId];
+    if (!aid) return null;
+
+    // Provider 3: teletv15
+    try {
+        const resp = await axios.get(`https://teletv15.top/load/yayinlink.php?id=${aid}`, {
+            timeout: 3500,
+            signal: AbortSignal.timeout(3500),
+            headers: { 'User-Agent': 'Mozilla/5.0' },
+            httpAgent,
+            httpsAgent
+        });
+        if (resp.status === 200 && resp.data && resp.data.deismackanal) {
+            const freshUrl = resp.data.deismackanal;
+            if (!freshUrl.includes('d6e3ess6e065r5.help') && !freshUrl.includes('d6e3eds5e065t5.help')) {
+                if (await testStreamUrl(freshUrl, 2200)) {
+                    jitStreamCache.set(channelId, { url: freshUrl, expires: Date.now() + 8 * 60 * 1000 });
+                    console.log(`[JIT] Resolved live stream for ${channelId} via primary: ${freshUrl.substring(0, 50)}...`);
+                    return freshUrl;
+                }
+            }
+        }
+    } catch (e) {
+        console.warn(`[JIT] Primary resolve failed for ${channelId}:`, e.message);
+    }
+
+    // Provider 4: cfbu247 fallback
+    if (DL_STREAM_MAP[channelId]) {
+        try {
+            const dlResp = await axios.get(`https://chat.cfbu247.sbs/api/resolve-dlstream/${DL_STREAM_MAP[channelId]}`, {
+                timeout: 3500,
+                signal: AbortSignal.timeout(3500),
+                headers: { 'Origin': 'https://tvnow247.top', 'User-Agent': 'Mozilla/5.0' },
+                httpAgent,
+                httpsAgent
+            });
+            if (dlResp.status === 200 && dlResp.data && dlResp.data.m3u8) {
+                const freshUrl = dlResp.data.m3u8;
+                if (await testStreamUrl(freshUrl, 2200)) {
+                    jitStreamCache.set(channelId, { url: freshUrl, expires: Date.now() + 5 * 60 * 1000 });
+                    console.log(`[JIT] Resolved live stream for ${channelId} via fallback dlstream.`);
+                    return freshUrl;
+                }
+            }
+        } catch (e) {
+            console.warn(`[JIT] Fallback dlstream failed for ${channelId}:`, e.message);
+        }
+    }
 
     return null;
-
 }
 
-
-
-
-async function testStreamUrl(targetUrl, timeoutMs = 2000) {
-    if (!targetUrl) return false;
+async function testStreamUrl(targetUrl, timeoutMs = 2500, depth = 0) {
+    if (!targetUrl || depth > 2) return false;
     try {
         const u = new URL(targetUrl);
         const headers = getHeadersForUrl(targetUrl, u);
-
-        // 1. Ultra-fast HEAD probe (30ms, 0 byte body)
-        try {
-            const headRes = await axios({
-                method: 'head',
-                url: targetUrl,
-                headers: headers,
-                timeout: timeoutMs,
-                httpAgent,
-                httpsAgent,
-                maxRedirects: 3,
-                validateStatus: (status) => status >= 200 && status < 400
-            });
-            if (headRes.status >= 200 && headRes.status < 400) {
-                return true;
-            }
-        } catch (headErr) {
-            // fallback to range GET probe
-        }
-
-        // 2. Safe Range GET probe (only first 2KB, stream destroyed immediately)
-        const reqHeaders = { ...headers, 'Range': 'bytes=0-2048' };
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), timeoutMs);
 
         const res = await axios({
             method: 'get',
             url: targetUrl,
-            headers: reqHeaders,
+            headers: headers,
             timeout: timeoutMs,
             signal: controller.signal,
             responseType: 'stream',
             httpAgent,
             httpsAgent,
-            maxRedirects: 3,
+            maxRedirects: 5,
             validateStatus: (status) => status >= 200 && status < 400
         });
 
+        const ct = (res.headers['content-type'] || '').toLowerCase();
+        const finalUrl = (res.request && res.request.res && res.request.res.responseUrl) ? res.request.res.responseUrl : targetUrl;
+
+        const buf = await new Promise((resolve) => {
+            const chunks = [];
+            let total = 0;
+            const finish = () => {
+                try { res.data.destroy(); } catch (_) {}
+                resolve(Buffer.concat(chunks));
+            };
+            res.data.on('data', (chunk) => {
+                chunks.push(chunk);
+                total += chunk.length;
+                if (total >= 8192) finish();
+            });
+            res.data.on('end', finish);
+            res.data.on('error', finish);
+            setTimeout(finish, Math.min(1800, timeoutMs));
+        });
         clearTimeout(timer);
 
-        return new Promise((resolve) => {
-            let received = '';
-            let resolved = false;
+        const text = buf.toString('utf-8');
+        if (text.includes('#EXTM3U')) {
+            const lines = text.split(/\r?\n/).map(l => l.trim()).filter(l => l && !l.startsWith('#'));
+            if (lines.length === 0) return false;
+            let nextUrl = lines[lines.length - 1];
+            try { nextUrl = new URL(nextUrl, finalUrl).href; } catch (_) {}
 
-            const finish = (result) => {
-                if (!resolved) {
-                    resolved = true;
-                    try { res.data.destroy(); } catch (e) {}
-                    resolve(result);
-                }
-            };
-
-            const ct = res.headers['content-type'] || '';
-            if (ct.includes('mpegurl') || ct.includes('video') || targetUrl.includes('.m3u8') || targetUrl.includes('index.txt')) {
-                finish(true);
-                return;
+            if (text.includes('#EXT-X-STREAM-INF') || nextUrl.includes('.m3u8') || nextUrl.includes('index.txt')) {
+                return await testStreamUrl(nextUrl, timeoutMs, depth + 1);
             }
 
-            res.data.on('data', (chunk) => {
-                received += chunk.toString('utf-8');
-                if (received.includes('#EXT') || received.length > 512) {
-                    finish(true);
-                }
-            });
+            // Probe actual media segment throughput (Range: 128KB, require >= 1800 kbps to prevent buffering)
+            const segCtrl = new AbortController();
+            const segTimer = setTimeout(() => segCtrl.abort(), timeoutMs);
+            const segT0 = Date.now();
+            try {
+                const nu = new URL(nextUrl);
+                const segHeaders = { ...getHeadersForUrl(nextUrl, nu), 'Range': 'bytes=0-131071' };
+                const segRes = await axios({
+                    method: 'get',
+                    url: nextUrl,
+                    headers: segHeaders,
+                    timeout: timeoutMs,
+                    signal: segCtrl.signal,
+                    responseType: 'stream',
+                    httpAgent,
+                    httpsAgent,
+                    maxRedirects: 3,
+                    validateStatus: (status) => (status >= 200 && status < 300) || status === 206
+                });
+                const { bytes, durationMs } = await new Promise((r) => {
+                    let b = 0;
+                    const doneSeg = () => {
+                        const dur = Date.now() - segT0;
+                        try { segRes.data.destroy(); } catch (_) {}
+                        r({ bytes: b, durationMs: Math.max(dur, 1) });
+                    };
+                    segRes.data.on('data', c => {
+                        b += c.length;
+                        if (b >= 131072) doneSeg();
+                    });
+                    segRes.data.on('end', doneSeg);
+                    segRes.data.on('error', () => r({ bytes: 0, durationMs: 1 }));
+                    setTimeout(doneSeg, Math.min(2200, timeoutMs));
+                });
+                clearTimeout(segTimer);
+                const speedKbps = Math.round((bytes * 8) / (durationMs / 1000) / 1000);
+                return bytes >= 32768 && speedKbps >= 1800;
+            } catch (_) {
+                clearTimeout(segTimer);
+                return false;
+            }
+        }
 
-            res.data.on('end', () => finish(received.includes('#EXT') || received.length > 0));
-            res.data.on('error', () => finish(false));
-            setTimeout(() => finish(false), timeoutMs);
-        });
+        const trimmed = text.trim();
+        if (trimmed.startsWith('<') || ct.includes('text/html') || ct.includes('application/json')) {
+            return false;
+        }
+        return buf.length > 0 && (buf[0] === 0x47 || ct.includes('video') || ct.includes('octet-stream'));
     } catch (e) {
         return false;
     }
@@ -2083,106 +2130,129 @@ async function refreshAllChannels() {
         console.log('[UniversalRefresh] Scan already in progress, skipping duplicate.');
         return { running: true, message: 'Tarama devam ediyor.' };
     }
+    if (!scanLock.acquireLock('gateway_refresh')) {
+        console.log('[UniversalRefresh] Shared scan lock held by channel_scanner, skipping overlap.');
+        return { running: false, message: 'Harici tarama aktif, çakışma önlendi.' };
+    }
     isScanning = true;
     const startTime = Date.now();
-    console.log(`[UniversalRefresh] Universal health-check & token refresh started for ${curatedChannels.length} channels...`);
-
     let sportsUpdated = 0;
     let fallbackPromoted = 0;
     const deadChannels = [];
 
-    // 1. JIT Sports Refresh (beIN Sports, S Sport, TRT 1, TRT Spor, A Spor)
-    const sportsIds = Object.keys(SPORTS_RESOLVE_MAP);
-    await Promise.allSettled(sportsIds.map(async (cid) => {
+    try {
         try {
-            const fresh = await resolveJitStream(cid, true);
-            if (fresh) {
-                sportsUpdated++;
-                channelStatus[cid] = { online: true, checkedAt: Date.now(), workingCount: 1, primary: fresh };
-                const ch = curatedChannels.find(c => c.id === cid);
-                if (ch && Array.isArray(ch.urls)) {
-                    if (!ch.urls.includes(fresh)) {
-                        ch.urls.unshift(fresh);
-                    } else {
+            const diskRaw = fs.readFileSync(path.join(__dirname, 'verified_channels.json'), 'utf-8');
+            curatedChannels = sortChannels(JSON.parse(diskRaw));
+        } catch (_) {}
+
+        console.log(`[UniversalRefresh] Universal health-check & token refresh started for ${curatedChannels.length} channels...`);
+
+        // 1. JIT Sports Refresh (exclude TRT channels handled via Turkish Direct Bypass)
+        const sportsIds = Object.keys(SPORTS_RESOLVE_MAP).filter(cid => !cid.startsWith('trt'));
+        await Promise.allSettled(sportsIds.map(async (cid) => {
+            try {
+                const fresh = await resolveJitStream(cid, true);
+                if (fresh) {
+                    sportsUpdated++;
+                    channelStatus[cid] = { online: true, checkedAt: Date.now(), workingCount: 1, primary: fresh };
+                    const ch = curatedChannels.find(c => c.id === cid);
+                    if (ch && Array.isArray(ch.urls)) {
                         const idx = ch.urls.indexOf(fresh);
-                        if (idx > 0) {
-                            ch.urls.splice(idx, 1);
-                            ch.urls.unshift(fresh);
-                        }
+                        if (idx === -1) ch.urls.unshift(fresh);
+                        else if (idx > 0) { ch.urls.splice(idx, 1); ch.urls.unshift(fresh); }
                     }
                 }
-            }
-        } catch (e) {
-            console.warn(`[UniversalRefresh] JIT resolve failed for ${cid}:`, e.message);
-        }
-    }));
-
-    // 2. Health-check all non-JIT channels (Ulusal, Haber, Sinema, Belgesel, Çocuk, Müzik, other sports)
-    const nonJitChannels = curatedChannels.filter(c => !SPORTS_RESOLVE_MAP[c.id]);
-    const batchSize = 12;
-    for (let i = 0; i < nonJitChannels.length; i += batchSize) {
-        const batch = nonJitChannels.slice(i, i + batchSize);
-        await Promise.allSettled(batch.map(async (ch) => {
-            const urls = ch.urls || [];
-            if (urls.length === 0) {
-                deadChannels.push(ch);
-                return;
-            }
-
-            // Test primary candidate first
-            const primaryWorks = await testStreamUrl(urls[0], 2000);
-            if (primaryWorks) {
-                channelStatus[ch.id] = { online: true, checkedAt: Date.now(), workingCount: 1, primary: urls[0] };
-                return;
-            }
-
-            // Primary URL failed! Test backups
-            let foundWorking = false;
-            for (let uIdx = 1; uIdx < urls.length; uIdx++) {
-                const candidate = urls[uIdx];
-                const candidateWorks = await testStreamUrl(candidate, 2000);
-                if (candidateWorks) {
-                    ch.urls.splice(uIdx, 1);
-                    ch.urls.unshift(candidate);
-                    fallbackPromoted++;
-                    foundWorking = true;
-                    channelStatus[ch.id] = { online: true, checkedAt: Date.now(), workingCount: 1, primary: candidate };
-                    console.log(`[UniversalRefresh] Promoted working backup for ${ch.id} -> ${candidate.substring(0, 50)}...`);
-                    break;
-                }
-            }
-
-            if (!foundWorking) {
-                deadChannels.push(ch);
-                channelStatus[ch.id] = { online: false, checkedAt: Date.now(), workingCount: 0, primary: urls[0] };
+            } catch (e) {
+                console.warn(`[UniversalRefresh] JIT resolve failed for ${cid}:`, e.message);
             }
         }));
-    }
 
-    // 3. Auto-recover dead channels from community playlists
-    if (deadChannels.length > 0) {
-        console.log(`[UniversalRefresh] ${deadChannels.length} channels offline. Attempting community auto-recovery...`);
-        try {
-            await autoRecoverDeadChannels(deadChannels);
-        } catch (discErr) {
-            console.warn('[UniversalRefresh] Auto-recovery error:', discErr.message);
+        // 2. Health-check all channels with true segment verification
+        const batchSize = 10;
+        for (let i = 0; i < curatedChannels.length; i += batchSize) {
+            const batch = curatedChannels.slice(i, i + batchSize);
+            await Promise.allSettled(batch.map(async (ch) => {
+                ch.urls = (ch.urls || []).filter(u =>
+                    u &&
+                    !u.includes('d6e3ess6e065r5.help') &&
+                    !u.includes('d6e3eds5e065t5.help') &&
+                    !u.includes('nord.ayakkabiparti.lol') &&
+                    !u.includes('prectv5.sbs') &&
+                    (ch.id.startsWith('trt') || (!u.includes('trt') && !u.includes('medya.trt.com.tr') && !u.includes('daioncdn.net/trt')))
+                );
+                const urls = ch.urls;
+                if (urls.length === 0) {
+                    deadChannels.push(ch);
+                    return;
+                }
+
+                const isTrtOfficial = ch.id.startsWith('trt') && ch.id !== 'trtsporyildiz';
+                const hasOfficialTrtUrl = urls.some(u => u.includes('medya.trt.com.tr') || u.includes('trt.daioncdn.net'));
+
+                const primaryWorks = await testStreamUrl(urls[0], 2200);
+                if (primaryWorks) {
+                    channelStatus[ch.id] = { online: true, checkedAt: Date.now(), workingCount: 1, primary: urls[0] };
+                    return;
+                }
+
+                if (isTrtOfficial && hasOfficialTrtUrl) {
+                    channelStatus[ch.id] = { online: true, checkedAt: Date.now(), workingCount: 1, primary: urls[0] };
+                    return;
+                }
+
+                let foundWorking = false;
+                for (let uIdx = 1; uIdx < Math.min(urls.length, 7); uIdx++) {
+                    const candidate = urls[uIdx];
+                    if (await testStreamUrl(candidate, 2200)) {
+                        ch.urls.splice(uIdx, 1);
+                        ch.urls.unshift(candidate);
+                        fallbackPromoted++;
+                        foundWorking = true;
+                        channelStatus[ch.id] = { online: true, checkedAt: Date.now(), workingCount: 1, primary: candidate };
+                        console.log(`[UniversalRefresh] Promoted working backup for ${ch.id} -> ${candidate.substring(0, 50)}...`);
+                        break;
+                    }
+                }
+
+                if (!foundWorking) {
+                    deadChannels.push(ch);
+                    channelStatus[ch.id] = { online: false, checkedAt: Date.now(), workingCount: 0, primary: urls[0] };
+                }
+            }));
         }
+
+        // 3. Auto-recover dead channels from community playlists
+        if (deadChannels.length > 0) {
+            console.log(`[UniversalRefresh] ${deadChannels.length} channels offline. Attempting community auto-recovery...`);
+            try {
+                await autoRecoverDeadChannels(deadChannels);
+            } catch (discErr) {
+                console.warn('[UniversalRefresh] Auto-recovery error:', discErr.message);
+            }
+        }
+
+        // 4. Enforce strict sort order
+        curatedChannels = sortChannels(curatedChannels);
+
+        // 5. Atomic persist to disk
+        try {
+            const p = path.join(__dirname, 'verified_channels.json');
+            const tmp = p + '.tmp';
+            fs.writeFileSync(tmp, JSON.stringify(curatedChannels, null, 2), 'utf-8');
+            fs.renameSync(tmp, p);
+            manifestCache.clear();
+            verifiedHlsCache.clear();
+        } catch (saveErr) {
+            console.error('[UniversalRefresh] Failed to save verified_channels.json:', saveErr.message);
+        }
+
+        lastScanTime = Date.now();
+    } finally {
+        isScanning = false;
+        scanLock.releaseLock('gateway_refresh');
     }
 
-    // 4. Enforce strict sort order: beIN Sports -> Spor -> Ulusal -> Haber -> Sinema -> Belgesel -> Çocuk -> Müzik
-    curatedChannels = sortChannels(curatedChannels);
-
-    // 5. Persist to disk and reset memory caches
-    try {
-        fs.writeFileSync(path.join(__dirname, 'verified_channels.json'), JSON.stringify(curatedChannels, null, 2), 'utf-8');
-        manifestCache.clear();
-        activeChannelSources.clear();
-    } catch (saveErr) {
-        console.error('[UniversalRefresh] Failed to save verified_channels.json:', saveErr.message);
-    }
-
-    lastScanTime = Date.now();
-    isScanning = false;
     const duration = ((Date.now() - startTime) / 1000).toFixed(1);
     const onlineTotal = Object.values(channelStatus).filter(s => s && s.online).length;
     console.log(`[UniversalRefresh] Finished in ${duration}s. Sports updated: ${sportsUpdated}, Backups promoted: ${fallbackPromoted}. Online: ${onlineTotal}/${curatedChannels.length}`);
@@ -2620,72 +2690,28 @@ function getQualityScore(url) {
 
 
 function normalizeXtreamToHls(rawUrl) {
-
-
-
-    if (!rawUrl) return rawUrl;
-
-
-
+    if (!rawUrl || rawUrl.includes('/restream/')) return rawUrl;
     const m = rawUrl.match(/^(https?:\/\/[^\/]+)\/([^\/]+)\/([^\/]+)\/(\d+)$/);
-
-
-
     if (m) {
-
-
-
         return `${m[1]}/live/${m[2]}/${m[3]}/${m[4]}.m3u8`;
-
-
-
     }
-
-
-
     return rawUrl;
-
-
-
 }
-
-
 
 function isRawTsStream(url) {
-
-
-
     if (!url) return false;
-
-
-
     const u = url.toLowerCase();
-
-
-
+    if (u.includes('.m3u8') || u.includes('index.txt')) return false;
     return (
-
-
-
-        (u.includes('output=ts') || u.includes('extension=ts') || u.includes('format=ts') || u.includes('live.php')) &&
-
-
-
-        !u.includes('.m3u8') &&
-
-
-
-        !u.includes('index.txt')
-
-
-
+        u.includes('output=ts') ||
+        u.includes('extension=ts') ||
+        u.includes('format=ts') ||
+        u.includes('live.php') ||
+        u.includes('/restream/restream/') ||
+        /\.ts(\?|$)/.test(u) ||
+        /^https?:\/\/[^\/]+\/[^\/]+\/[^\/]+\/\d+(\?|$)/.test(u)
     );
-
-
-
 }
-
-
 
 function isKeyUrl(url) {
     if (!url) return false;
@@ -2795,65 +2821,31 @@ function isSegmentUrl(url) {
 
 
 function getHeadersForUrl(targetUrl, u) {
-
-
+    if (targetUrl && targetUrl.includes('vavoo.to')) {
+        return { 'User-Agent': 'VAVOO/2.6' };
+    }
+    if (targetUrl && targetUrl.includes('zeus')) {
+        return { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36' };
+    }
 
     const headers = {
-        'User-Agent': (targetUrl.includes('tomtv') || targetUrl.includes('/live/') || targetUrl.includes(':25461') || targetUrl.includes(':8080') || targetUrl.includes('Celalustun') || targetUrl.includes('LiudmilaSheremet') || targetUrl.includes('Mustafaozdem'))
+        'User-Agent': (targetUrl.includes('tomtv') || targetUrl.includes('/live/') || targetUrl.includes(':25461') || targetUrl.includes(':8080') || targetUrl.includes('mdmfista') || targetUrl.includes('deat1') || targetUrl.includes('eempiree') || targetUrl.includes('Celalustun') || targetUrl.includes('LiudmilaSheremet') || targetUrl.includes('Mustafaozdem'))
             ? 'IPTVSmartersPro/3.1.5 (Linux; Android 12)'
             : 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36'
     };
 
-
-
     if (
-
-
-
         targetUrl.includes('evrenesoglu') ||
-
-
-
         targetUrl.includes('andro') ||
-
-
-
         targetUrl.includes('.help') ||
-
-
-
         targetUrl.includes('fastly.net') ||
-
-
-
         targetUrl.includes('mangeinde') ||
-
-
-
         targetUrl.includes('vahided') ||
-
-
-
         targetUrl.includes('ardatvgs') ||
-
-
-
         targetUrl.includes('ladyboy')
-
-
-
     ) {
-
-
-
         headers['Referer'] = 'https://mahsunsports57.xyz/';
-
-
-
         headers['Origin'] = 'https://mahsunsports57.xyz';
-
-
-
     } else if (
 
         targetUrl.includes('vidmixi') ||
@@ -2972,16 +2964,11 @@ const sourceCooldowns = new Map(); // url -> timestamp
 
 const manifestCache = new Map(); // channelId -> { body: string, expires: number }
 const playlistGraceCache = new Map(); // targetUrl -> { body: string, expires: number }
-
-
+const verifiedHlsCache = new Map(); // targetUrl -> expires timestamp
 
 const segmentCache = new Map(); // targetUrl -> { data: Buffer, contentType: string, expires: number }
 
-
-
-const MAX_CACHED_SEGMENTS = 70; // ~60-80 MB in RAM
-
-
+const MAX_CACHED_SEGMENTS = 25; // ~35-50 MB in RAM
 
 const inFlightRequests = new Map(); // targetUrl -> Promise<{ data: Buffer, contentType: string }>
 
@@ -3131,14 +3118,12 @@ app.get('/channel/:id.m3u8', async (req, res) => {
 
     // TRT Direct Bypass: CloudFront/Akamai blocks foreign cloud servers (Oracle VM) during UEFA matches.
     // Turkish clients stream TRT directly from official CDN without proxy delay or geo-block.
-    if (channelId.startsWith('trt') || channelId === 'trt1' || channelId === 'trtspor' || channelId === 'trtspor2') {
-        const directTRT = (ch.urls || []).find(u => u.includes('medya.trt.com.tr') || u.includes('daioncdn.net')) || (ch.urls && ch.urls[0]);
+    if (channelId.startsWith('trt') && channelId !== 'trtsporyildiz') {
+        const directTRT = (ch.urls || []).find(u => u.includes('medya.trt.com.tr') || u.includes('trt.daioncdn.net'));
         if (directTRT) {
             return res.redirect(directTRT);
         }
     }
-
-
 
     res.setHeader('Access-Control-Allow-Origin', '*');
 
@@ -3342,306 +3327,192 @@ app.get('/channel/:id.m3u8', async (req, res) => {
 
 
 
-    for (let i = 0; i < urlsToTry.length; i++) {
-
-
-
-        const targetUrl = urlsToTry[i];
-
-
-
-        const hasHls = urlsToTry.some(u => !isRawTsStream(u));
-
-
-
-        if (isRawTsStream(targetUrl) && !hasHls) {
-
-
-
-            return res.redirect('/proxy?url=' + encodeURIComponent(targetUrl));
-
-
-
-        }
-
-
-
+    async function tryServeUpstreamUrl(targetUrl, timeoutMs = 4500) {
+        if (!targetUrl) throw new Error('Empty URL');
+        const u = new URL(targetUrl);
+        const headers = getHeadersForUrl(targetUrl, u);
+        const ctrl = new AbortController();
+        const t = setTimeout(() => ctrl.abort(), timeoutMs);
+        let resStream = null;
         try {
-
-
-
-            const u = new URL(targetUrl);
-
-
-
-            const headers = getHeadersForUrl(targetUrl, u);
-
-
-
             const response = await axios({
-
-
-
                 method: 'get',
-
-
-
                 url: targetUrl,
-
-
-
                 headers: headers,
-
-
-
-                timeout: 7000,
-
-
-
+                timeout: timeoutMs,
+                signal: ctrl.signal,
+                responseType: 'stream',
                 httpAgent: httpAgent,
-
-
-
                 httpsAgent: httpsAgent,
-
-
-
+                maxRedirects: 5,
                 validateStatus: (status) => status >= 200 && status < 300
-
-
-
             });
+            resStream = response.data;
+            const ct = (response.headers['content-type'] || '').toLowerCase();
+            const finalUrl = (response.request && response.request.res && response.request.res.responseUrl) ? response.request.res.responseUrl : targetUrl;
 
-
-
-            const bodyStr = response.data.toString('utf-8');
-
-
-
-            if (bodyStr.includes('#EXTM3U') || targetUrl.includes('.m3u8') || targetUrl.includes('index.txt')) {
-
-
-
-                if (bodyStr.includes('ardatvgs') || bodyStr.includes('atom.han')) {
-
-
-
-                    throw new Error('Manifest contains dead upstream domain (ardatvgs)');
-
-
-
-                }
-
-
-
-                res.setHeader('Content-Type', 'application/vnd.apple.mpegurl');
-
-
-
-                const lines = bodyStr.split('\n');
-
-                const liveSegs = [];
-
-                const rewritten = lines.map(l => {
-
-                    const trimmed = l.trim();
-
-                    if (!trimmed || trimmed.startsWith('#')) return l;
-
-                    try {
-
-                        const finalUrl = (response.request && response.request.res && response.request.res.responseUrl) ? response.request.res.responseUrl : targetUrl;
-
-                        const resolvedUrl = new URL(trimmed, finalUrl).href;
-
-                        if (isSegmentUrl(resolvedUrl)) liveSegs.push(resolvedUrl);
-
-                        return '/proxy?url=' + encodeURIComponent(resolvedUrl);
-
-                    } catch (e) {
-
-                        return l;
-
+            const buf = await new Promise((resolve, reject) => {
+                const chunks = [];
+                let total = 0;
+                let settled = false;
+                const finish = () => { if (!settled) { settled = true; try { resStream.destroy(); } catch (_) {} resolve(Buffer.concat(chunks)); } };
+                resStream.on('data', chunk => {
+                    chunks.push(chunk);
+                    total += chunk.length;
+                    if (isRawTsStream(finalUrl) || ct.includes('video') || (chunks.length === 1 && chunk[0] === 0x47)) {
+                        if (total >= 512) finish();
+                    } else if (total >= 524288) {
+                        finish();
                     }
+                });
+                resStream.on('end', finish);
+                resStream.on('error', err => { if (!settled) { settled = true; reject(err); } });
+                setTimeout(finish, timeoutMs);
+            });
+            clearTimeout(t);
 
-                }).join('\n');
+            if (buf.length === 0) throw new Error('Empty upstream body');
+            const bodyStr = buf.toString('utf-8');
+            const trimmedHead = bodyStr.trim();
 
-
-
-                if (liveSegs.length > 0) {
-
-                    recordPlaylistOrder(liveSegs);
-
-                    prefetchSegment(liveSegs[liveSegs.length - 1]);
-
+            if (!bodyStr.includes('#EXTM3U')) {
+                if (trimmedHead.startsWith('<') || ct.includes('text/html') || ct.includes('application/json')) {
+                    throw new Error('Upstream returned HTML/JSON instead of stream');
                 }
-
-
-
-                markSourceSuccess(channelId, targetUrl);
-
-                manifestCache.set(channelId, { body: rewritten, expires: Date.now() + 3500 });
-
-                return res.send(rewritten);
-
-
-
+                if (buf[0] === 0x47 || ct.includes('video') || ct.includes('octet-stream') || isRawTsStream(finalUrl)) {
+                    return { kind: 'raw_ts', redirectUrl: '/proxy?url=' + encodeURIComponent(targetUrl) };
+                }
+                throw new Error('Non-M3U8, non-TS upstream response');
             }
 
-
-
-        } catch (err) {
-
-
-
-            markSourceFailed(targetUrl);
-
-
-
-            if (targetUrl.includes('medya.trt.com.tr')) {
-
-
-
-                return res.redirect(targetUrl);
-
-
-
+            if (bodyStr.includes('ardatvgs') || bodyStr.includes('atom.han')) {
+                throw new Error('Manifest contains dead upstream domain');
             }
 
+            const lines = bodyStr.split('\n');
+            const liveSegs = [];
+            const rewritten = lines.map(l => {
+                const trimmed = l.trim();
+                if (!trimmed || trimmed.startsWith('#')) return l;
+                try {
+                    const resolvedUrl = new URL(trimmed, finalUrl).href;
+                    if (isSegmentUrl(resolvedUrl) || !resolvedUrl.includes('.m3u8')) liveSegs.push(resolvedUrl);
+                    return '/proxy?url=' + encodeURIComponent(resolvedUrl);
+                } catch (e) {
+                    return l;
+                }
+            }).join('\n');
 
+            // Verify first segment on media playlists once per 60s to catch 403/503 segment traps
+            const vExp = verifiedHlsCache.get(targetUrl);
+            if (!bodyStr.includes('#EXT-X-STREAM-INF') && liveSegs.length > 0 && (!vExp || Date.now() > vExp)) {
+                const segUrl = liveSegs[0];
+                const su = new URL(segUrl);
+                const sCtrl = new AbortController();
+                const st = setTimeout(() => sCtrl.abort(), 2500);
+                try {
+                    const sResp = await axios({
+                        method: 'get',
+                        url: segUrl,
+                        headers: { ...getHeadersForUrl(segUrl, su), Range: 'bytes=0-1024' },
+                        timeout: 2500,
+                        signal: sCtrl.signal,
+                        responseType: 'stream',
+                        httpAgent,
+                        httpsAgent,
+                        validateStatus: (s) => (s >= 200 && s < 300) || s === 206
+                    });
+                    sResp.data.destroy();
+                    clearTimeout(st);
+                    verifiedHlsCache.set(targetUrl, Date.now() + 60000);
+                } catch (segErr) {
+                    clearTimeout(st);
+                    verifiedHlsCache.delete(targetUrl);
+                    throw new Error('Segment probe failed: ' + (segErr.response ? segErr.response.status : segErr.message));
+                }
+            }
 
+            return { kind: 'hls', rewritten, liveSegs };
+        } finally {
+            clearTimeout(t);
+            if (resStream && !resStream.destroyed) { try { resStream.destroy(); } catch (_) {} }
         }
-
-
-
     }
 
-
-
-    const directTRT = ch.urls.find(u => u.includes('medya.trt.com.tr'));
-
-
-
-    if (directTRT) {
-
-
-
-        return res.redirect(directTRT);
-
-
-
+    for (let i = 0; i < urlsToTry.length; i++) {
+        const targetUrl = urlsToTry[i];
+        try {
+            const served = await tryServeUpstreamUrl(targetUrl, 4500);
+            if (served.kind === 'raw_ts') {
+                markSourceSuccess(channelId, targetUrl);
+                return res.redirect(served.redirectUrl);
+            }
+            if (served.liveSegs.length > 0) {
+                recordPlaylistOrder(served.liveSegs);
+                prefetchSegment(served.liveSegs[served.liveSegs.length - 1]);
+            }
+            markSourceSuccess(channelId, targetUrl);
+            manifestCache.set(channelId, { body: served.rewritten, expires: Date.now() + 3500 });
+            res.setHeader('Content-Type', 'application/vnd.apple.mpegurl');
+            return res.send(served.rewritten);
+        } catch (err) {
+            markSourceFailed(targetUrl);
+            if (targetUrl.includes('medya.trt.com.tr')) {
+                return res.redirect(targetUrl);
+            }
+        }
     }
 
-
+    if (channelId.startsWith('trt') && channelId !== 'trtsporyildiz') {
+        const directTRT = ch.urls.find(u => u.includes('medya.trt.com.tr') || u.includes('trt.daioncdn.net'));
+        if (directTRT) return res.redirect(directTRT);
+    }
 
     if (SPORTS_RESOLVE_MAP[channelId]) {
-
         try {
-
             console.log(`[JIT] Rapid emergency recovery for ${channelId}...`);
-
             const freshUrl = await resolveJitStream(channelId, true);
-
-            if (freshUrl) {
-
-                const u = new URL(freshUrl);
-
-                const headers = getHeadersForUrl(freshUrl, u);
-
-                const liveResp = await axios.get(freshUrl, { headers, timeout: 3000, httpAgent, httpsAgent });
-
-                const bodyStr = liveResp.data.toString('utf-8');
-
-                if (bodyStr.includes('#EXTM3U')) {
-
-                    res.setHeader('Content-Type', 'application/vnd.apple.mpegurl');
-
-                    const manifestLines = bodyStr.split('\n');
-
-                    const liveSegs2 = [];
-
-                    const rewritten = manifestLines.map(l => {
-
-                        const trimmed = l.trim();
-
-                        if (!trimmed || trimmed.startsWith('#')) return l;
-
-                        try {
-
-                            const resolvedUrl = new URL(trimmed, freshUrl).href;
-
-                            if (isSegmentUrl(resolvedUrl)) liveSegs2.push(resolvedUrl);
-
-                            return '/proxy?url=' + encodeURIComponent(resolvedUrl);
-
-                        } catch (e) {
-
-                            return l;
-
-                        }
-
-                    }).join('\n');
-
-
-
-                    if (liveSegs2.length > 0) {
-
-                        recordPlaylistOrder(liveSegs2);
-
-                        prefetchSegment(liveSegs2[liveSegs2.length - 1]);
-
-                    }
-
-
-
+            if (freshUrl && !urlsToTry.includes(freshUrl)) {
+                const served = await tryServeUpstreamUrl(freshUrl, 3000);
+                if (served.kind === 'raw_ts') {
                     markSourceSuccess(channelId, freshUrl);
-
-                    manifestCache.set(channelId, { body: rewritten, expires: Date.now() + 3500 });
-
-                    return res.send(rewritten);
-
+                    return res.redirect(served.redirectUrl);
                 }
-
+                if (served.liveSegs.length > 0) {
+                    recordPlaylistOrder(served.liveSegs);
+                    prefetchSegment(served.liveSegs[served.liveSegs.length - 1]);
+                }
+                markSourceSuccess(channelId, freshUrl);
+                manifestCache.set(channelId, { body: served.rewritten, expires: Date.now() + 3500 });
+                res.setHeader('Content-Type', 'application/vnd.apple.mpegurl');
+                return res.send(served.rewritten);
             }
-
         } catch (e) {
-
             console.warn(`[JIT] Rapid emergency recovery failed for ${channelId}:`, e.message);
         }
     }
 
-    // Universal Failover for all channels (test remaining candidate URLs)
-    for (const altUrl of (ch.urls || [])) {
-        if (!urlsToTry.includes(altUrl)) {
+    let altTried = 0;
+    for (const rawAlt of (ch.urls || [])) {
+        const altUrl = normalizeXtreamToHls(rawAlt);
+        if (!urlsToTry.includes(altUrl) && altTried < 6) {
+            altTried++;
             try {
-                const u = new URL(altUrl);
-                const headers = getHeadersForUrl(altUrl, u);
-                const altResp = await axios.get(altUrl, { headers, timeout: 3000, httpAgent, httpsAgent });
-                const bodyStr = altResp.data.toString('utf-8');
-                if (bodyStr.includes('#EXTM3U')) {
-                    console.log(`[Channel] Universal emergency recovery succeeded for ${channelId} with alternative URL.`);
-                    res.setHeader('Content-Type', 'application/vnd.apple.mpegurl');
-                    const manifestLines = bodyStr.split('\n');
-                    const liveSegs2 = [];
-                    const rewritten = manifestLines.map(l => {
-                        const trimmed = l.trim();
-                        if (!trimmed || trimmed.startsWith('#')) return l;
-                        try {
-                            const resolvedUrl = new URL(trimmed, altUrl).href;
-                            if (isSegmentUrl(resolvedUrl)) liveSegs2.push(resolvedUrl);
-                            return '/proxy?url=' + encodeURIComponent(resolvedUrl);
-                        } catch (err) {
-                            return l;
-                        }
-                    }).join('\n');
-                    if (liveSegs2.length > 0) {
-                        recordPlaylistOrder(liveSegs2);
-                        prefetchSegment(liveSegs2[liveSegs2.length - 1]);
-                    }
+                const served = await tryServeUpstreamUrl(altUrl, 2500);
+                if (served.kind === 'raw_ts') {
+                    console.log(`[Channel] Universal emergency recovery succeeded (TS) for ${channelId}.`);
                     markSourceSuccess(channelId, altUrl);
-                    manifestCache.set(channelId, { body: rewritten, expires: Date.now() + 3500 });
-                    return res.send(rewritten);
+                    return res.redirect(served.redirectUrl);
                 }
+                console.log(`[Channel] Universal emergency recovery succeeded for ${channelId} with alternative URL.`);
+                if (served.liveSegs.length > 0) {
+                    recordPlaylistOrder(served.liveSegs);
+                    prefetchSegment(served.liveSegs[served.liveSegs.length - 1]);
+                }
+                markSourceSuccess(channelId, altUrl);
+                manifestCache.set(channelId, { body: served.rewritten, expires: Date.now() + 3500 });
+                res.setHeader('Content-Type', 'application/vnd.apple.mpegurl');
+                return res.send(served.rewritten);
             } catch (err) {}
         }
     }
@@ -3747,7 +3618,7 @@ async function fetchSegmentBuffer(targetUrl) {
         headers: headers,
 
         responseType: 'arraybuffer',
-
+        maxContentLength: 12 * 1024 * 1024,
         timeout: 15000,
 
         httpAgent: httpAgent,
@@ -3855,28 +3726,20 @@ app.get('/proxy', async (req, res) => {
 
 
 
+    const isRaw = isRawTsStream(targetUrl);
     const isSegment = isSegmentUrl(targetUrl);
 
     res.setHeader('Access-Control-Allow-Origin', '*');
-
     res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
-
     res.setHeader('Access-Control-Allow-Headers', '*');
 
+    // 1. Prefetch-Accelerated Video Segments & Zero-Buffer Raw Live TS Streaming
+    if (isSegment || isRaw) {
+        if (isSegment && !isRaw) {
+            triggerLookaheadPrefetch(targetUrl);
+        }
 
-
-    // 1. Prefetch-Accelerated Zero-Stutter Video Segments
-
-    if (isSegment) {
-
-        triggerLookaheadPrefetch(targetUrl);
-
-
-
-        // Serve from RAM cache immediately (0ms)
-
-        const cached = segmentCache.get(targetUrl);
-
+        const cached = !isRaw ? segmentCache.get(targetUrl) : null;
         if (cached && Date.now() < cached.expires && !req.headers['range']) {
 
             res.status(200);
@@ -4035,6 +3898,7 @@ app.get('/proxy', async (req, res) => {
             url: targetUrl,
             headers: headers,
             responseType: 'arraybuffer',
+            maxContentLength: 4 * 1024 * 1024,
             timeout: 8000,
             httpAgent: httpAgent,
             httpsAgent: httpsAgent,
@@ -10207,6 +10071,23 @@ function matchChannelId(rawName) {
     return null;
 }
 
+async function resolveNestedStreamUrl(urlStr) {
+    if (!urlStr || !urlStr.includes('raw.githubusercontent.com') || !urlStr.endsWith('.m3u8')) {
+        return urlStr;
+    }
+    try {
+        const res = await axios.get(urlStr, { timeout: 3500, maxContentLength: 262144, signal: AbortSignal.timeout(3500), httpAgent, httpsAgent });
+        const lines = String(res.data).split(/\r?\n/);
+        for (const l of lines) {
+            const line = l.trim();
+            if (!line.startsWith('#') && (line.startsWith('http://') || line.startsWith('https://'))) {
+                return line;
+            }
+        }
+    } catch (e) {}
+    return urlStr;
+}
+
 async function autoRecoverDeadChannels(deadChannelsList) {
     if (!deadChannelsList || deadChannelsList.length === 0) return;
     const deadIds = new Set(deadChannelsList.map(c => c.id));
@@ -10226,6 +10107,10 @@ async function autoRecoverDeadChannels(deadChannelsList) {
                     const matchedId = matchChannelId(currentName);
                     if (matchedId && deadIds.has(matchedId)) {
                         const streamUrl = line.split('|')[0].trim();
+                        // Guard: Never cross-contaminate non-TRT channels with TRT streams
+                        if (!matchedId.startsWith('trt') && (streamUrl.includes('trt') || streamUrl.includes('medya.trt.com.tr'))) {
+                            continue;
+                        }
                         if (!discovered[matchedId]) discovered[matchedId] = new Set();
                         discovered[matchedId].add(streamUrl);
                     }
