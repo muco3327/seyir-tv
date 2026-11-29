@@ -186,9 +186,9 @@
     "name": "Smart Spor 1",
     "category": "Spor",
     "urls": [
-      "https://65.108.239.207/smart1/index.m3u8",
       "http://me.mdmfista.com:80/play/live.php?mac=00:1A:79:F5:CE:D7&stream=713&extension=ts&play_token=QWIXpgpYhS",
-      "http://me.mdmfista.com:80/play/live.php?mac=00:1A:79:F5:CE:D7&stream=704&extension=ts&play_token=68aVRWGwsQ"
+      "http://me.mdmfista.com:80/play/live.php?mac=00:1A:79:F5:CE:D7&stream=704&extension=ts&play_token=68aVRWGwsQ",
+      "https://65.108.239.207/smart1/index.m3u8"
     ]
   },
   {
@@ -254,8 +254,8 @@
     "category": "Spor",
     "urls": [
       "https://zeus645423.cfd/tivibu3/index.txt",
-      "https://pp.centtv38.live/yayint3.m3u8",
-      "http://me.mdmfista.com:80/play/live.php?mac=00:1A:79:F5:CE:D7&stream=720&extension=ts&play_token=8vfTcov1O4"
+      "http://me.mdmfista.com:80/play/live.php?mac=00:1A:79:F5:CE:D7&stream=720&extension=ts&play_token=8vfTcov1O4",
+      "https://pp.centtv38.live/yayint3.m3u8"
     ]
   },
   {
@@ -264,8 +264,8 @@
     "category": "Spor",
     "urls": [
       "https://zeus645423.cfd/tivibu4/index.txt",
-      "https://alpha.cf-worker-c4d6a2ea181de1b9.workers.dev/live/tivibu-spor-4/playlist.m3u8",
-      "http://me.mdmfista.com:80/play/live.php?mac=00:1A:79:F5:CE:D7&stream=15569&extension=ts&play_token=eaX7HBfli8"
+      "http://me.mdmfista.com:80/play/live.php?mac=00:1A:79:F5:CE:D7&stream=15569&extension=ts&play_token=eaX7HBfli8",
+      "https://alpha.cf-worker-c4d6a2ea181de1b9.workers.dev/live/tivibu-spor-4/playlist.m3u8"
     ]
   },
   {
@@ -304,9 +304,9 @@
     "name": "GS TV",
     "category": "Spor",
     "urls": [
-      "https://owifavo5.rocketcdn.com/gstv/gstv.smil/master.m3u8",
       "http://me.mdmfista.com:80/play/live.php?mac=00:1A:79:F5:CE:D7&stream=696&extension=ts&play_token=7X0Jam6lh9",
-      "http://deat1.com:8080/Celalustun/sEUTbRUtkwJH/44?output=ts"
+      "http://deat1.com:8080/Celalustun/sEUTbRUtkwJH/44?output=ts",
+      "https://owifavo5.rocketcdn.com/gstv/gstv.smil/master.m3u8"
     ]
   },
   {
@@ -314,9 +314,9 @@
     "name": "ATV",
     "category": "Ulusal",
     "urls": [
+      "http://deat1.com:8080/Celalustun/sEUTbRUtkwJH/77?output=ts",
       "https://rnttwmjcin.turknet.ercdn.net/lcpmvefbyo/atv/atv_1080p.m3u8",
-      "https://rnttwmjcin.turknet.ercdn.net/lcpmvefbyo/atv/atv_720p.m3u8",
-      "http://deat1.com:8080/Celalustun/sEUTbRUtkwJH/77?output=ts"
+      "https://rnttwmjcin.turknet.ercdn.net/lcpmvefbyo/atv/atv_720p.m3u8"
     ]
   },
   {
@@ -415,8 +415,8 @@
     "category": "Ulusal",
     "urls": [
       "https://tv8.daioncdn.net/tv8/tv8_1080p.m3u8?&sid=7uwoyq6usvp2&app=7ddc255a-ef47-4e81-ab14-c0e5f2949788&ce=2",
-      "https://tv8-live.daioncdn.net/tv8/tv8_720p.m3u8",
-      "http://deat1.com:8080/Celalustun/sEUTbRUtkwJH/79?output=ts"
+      "http://deat1.com:8080/Celalustun/sEUTbRUtkwJH/79?output=ts",
+      "https://tv8-live.daioncdn.net/tv8/tv8_720p.m3u8"
     ]
   },
   {
@@ -515,8 +515,8 @@
     "category": "Haber",
     "urls": [
       "https://tele1-live.ercdn.net/tele1/tele1_1080p.m3u8",
-      "https://tele1-live.ercdn.net/tele1/tele1_720p.m3u8",
-      "http://deat1.com:8080/Celalustun/sEUTbRUtkwJH/12846?output=ts"
+      "http://deat1.com:8080/Celalustun/sEUTbRUtkwJH/12846?output=ts",
+      "https://tele1-live.ercdn.net/tele1/tele1_720p.m3u8"
     ]
   },
   {
@@ -738,9 +738,9 @@
     "name": "Kral Pop",
     "category": "Müzik",
     "urls": [
-      "https://ssldyg.radyotvonline.com/smil/smil:kralpop.smil/playlist.m3u8",
       "http://me.mdmfista.com:80/play/live.php?mac=00:1A:79:F5:CE:D7&stream=197361&extension=ts&play_token=88YQcnlyZu",
-      "http://deat1.com:8080/Celalustun/sEUTbRUtkwJH/1941?output=ts"
+      "http://deat1.com:8080/Celalustun/sEUTbRUtkwJH/1941?output=ts",
+      "https://ssldyg.radyotvonline.com/smil/smil:kralpop.smil/playlist.m3u8"
     ]
   },
   {
