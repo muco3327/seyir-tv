@@ -352,7 +352,7 @@ app.get('/api/vod/movies', async (req, res) => {
 
 
 
-        const limit = parseInt(req.query.limit) || 24;
+        const limit = Math.min(parseInt(req.query.limit) || 24, 100);
 
 
 
@@ -440,7 +440,7 @@ app.get('/api/vod/series', async (req, res) => {
 
 
 
-        const limit = parseInt(req.query.limit) || 24;
+        const limit = Math.min(parseInt(req.query.limit) || 24, 100);
 
 
 
@@ -3438,6 +3438,9 @@ app.get('/channel/:id.m3u8', async (req, res) => {
             if (resStream && !resStream.destroyed) { try { resStream.destroy(); } catch (_) {} }
         }
     }
+
+    const isHlsStream = (u) => u && (u.includes('.m3u8') || u.includes('index.txt') || u.includes('.smil'));
+    urlsToTry.sort((a, b) => (isHlsStream(b) ? 1 : 0) - (isHlsStream(a) ? 1 : 0));
 
     for (let i = 0; i < urlsToTry.length; i++) {
         const targetUrl = urlsToTry[i];

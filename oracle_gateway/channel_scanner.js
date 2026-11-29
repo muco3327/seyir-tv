@@ -634,7 +634,12 @@ async function runScan() {
                     ch.urls = [...officialTrt, ...nonTrtWorking, ...trtRest].slice(0, 10);
                     if (officialTrt.length > 0 || nonTrtWorking.length > 0) updatedCount++;
                 } else if (working.length > 0) {
-                    ch.urls = [...working, ...failing].slice(0, 12);
+                    const isHls = (u) => u.includes('.m3u8') || u.includes('index.txt') || u.includes('.smil');
+                    const hlsWorking = working.filter(isHls);
+                    const tsWorking = working.filter(u => !isHls(u));
+                    const hlsFailing = failing.filter(isHls);
+                    const tsFailing = failing.filter(u => !isHls(u));
+                    ch.urls = [...hlsWorking, ...tsWorking, ...hlsFailing, ...tsFailing].slice(0, 12);
                     updatedCount++;
                 }
 
