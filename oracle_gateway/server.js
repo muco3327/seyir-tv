@@ -1794,23 +1794,23 @@ app.get('/api/channels/reload', (req, res) => {
 
         if (fs.existsSync(p)) {
 
-
-
             const raw = fs.readFileSync(p, 'utf-8');
-
-
 
             curatedChannels = JSON.parse(raw);
 
-
+            // Sync in-memory active sources and manifest cache with freshly scanned priorities
+            for (const ch of curatedChannels) {
+                const prevActive = activeChannelSources.get(ch.id);
+                const topUrl = ch.urls && ch.urls[0];
+                if (prevActive && topUrl && prevActive !== topUrl) {
+                    activeChannelSources.delete(ch.id);
+                    manifestCache.delete(ch.id);
+                }
+            }
 
             console.log(`[GATEWAY] In-memory channels reloaded. Total: ${curatedChannels.length}`);
 
-
-
             return res.json({ success: true, count: curatedChannels.length, timestamp: Date.now() });
-
-
 
         }
 
@@ -2097,17 +2097,20 @@ async function refreshAllChannels() {
         try {
             const fresh = await resolveJitStream(cid, true);
             if (fresh) {
-                sportsUpdated++;
-                channelStatus[cid] = { online: true, checkedAt: Date.now(), workingCount: 1, primary: fresh };
-                const ch = curatedChannels.find(c => c.id === cid);
-                if (ch && Array.isArray(ch.urls)) {
-                    if (!ch.urls.includes(fresh)) {
-                        ch.urls.unshift(fresh);
-                    } else {
-                        const idx = ch.urls.indexOf(fresh);
-                        if (idx > 0) {
-                            ch.urls.splice(idx, 1);
+                const freshWorks = await testStreamUrl(fresh, 2000);
+                if (freshWorks) {
+                    sportsUpdated++;
+                    channelStatus[cid] = { online: true, checkedAt: Date.now(), workingCount: 1, primary: fresh };
+                    const ch = curatedChannels.find(c => c.id === cid);
+                    if (ch && Array.isArray(ch.urls)) {
+                        if (!ch.urls.includes(fresh)) {
                             ch.urls.unshift(fresh);
+                        } else {
+                            const idx = ch.urls.indexOf(fresh);
+                            if (idx > 0) {
+                                ch.urls.splice(idx, 1);
+                                ch.urls.unshift(fresh);
+                            }
                         }
                     }
                 }
@@ -2213,6 +2216,40 @@ app.get('/api/channels/refresh', async (req, res) => {
     } catch (e) {
         res.status(500).json({ error: e.message });
     }
+});
+
+app.all('/api/channels/:id/next-source', (req, res) => {
+    const channelId = req.params.id;
+    const ch = curatedChannels.find(c => c.id === channelId);
+    if (!ch || !Array.isArray(ch.urls) || ch.urls.length === 0) {
+        return res.status(404).json({ success: false, error: 'Channel not found' });
+    }
+    if (ch.urls.length < 2) {
+        return res.json({ success: false, message: 'Bu kanal için başka yedek kaynak yok', totalSources: ch.urls.length });
+    }
+
+    const currentActive = activeChannelSources.get(channelId);
+    let idx = currentActive ? ch.urls.indexOf(currentActive) : 0;
+    if (idx < 0) idx = 0;
+
+    // Move currently active (or index 0) to the back so the next backup moves into position 0
+    const rotated = ch.urls.splice(0, idx + 1);
+    ch.urls.push(...rotated);
+
+    // Put skipped source(s) on 45s cooldown so Gateway immediately picks the next backup
+    for (const u of rotated) {
+        sourceCooldowns.set(u, Date.now() + 45000);
+    }
+    activeChannelSources.delete(channelId);
+    manifestCache.delete(channelId);
+
+    console.log(`[SwitchSource] ${channelId} rotated to backup -> ${ch.urls[0].substring(0, 60)}`);
+    return res.json({
+        success: true,
+        channelId,
+        totalSources: ch.urls.length,
+        nextSourceHost: (() => { try { return new URL(ch.urls[0]).hostname; } catch (_) { return 'backup'; } })()
+    });
 });
 
 app.get('/api/channels' , (req, res) => {
@@ -2979,7 +3016,7 @@ const segmentCache = new Map(); // targetUrl -> { data: Buffer, contentType: str
 
 
 
-const MAX_CACHED_SEGMENTS = 70; // ~60-80 MB in RAM
+const MAX_CACHED_SEGMENTS = 12; // ~15-25 MB max in RAM for 1GB VM stability
 
 
 
@@ -3306,15 +3343,16 @@ app.get('/channel/:id.m3u8', async (req, res) => {
 
 
 
-    // 1. For sports channels with JIT, prioritize live token stream FIRST
+    // For sports channels, verified scanner URLs from disk take strict priority!
+    // JIT stream is only appended as a secondary backup if not already tried.
     if (SPORTS_RESOLVE_MAP[channelId]) {
         try {
             const jitUrl = await resolveJitStream(channelId, false);
-            if (jitUrl && !isSourceCooledDown(jitUrl)) {
-                urlsToTry.unshift(jitUrl);
+            if (jitUrl && !isSourceCooledDown(jitUrl) && !urlsToTry.includes(jitUrl)) {
+                urlsToTry.push(jitUrl);
             }
         } catch (jitErr) {
-            console.warn(`[JIT] Pre-fetch error for ${channelId}:`, jitErr.message);
+            console.warn(`[JIT] Backup resolve error for ${channelId}:`, jitErr.message);
         }
     }
 
@@ -3342,73 +3380,48 @@ app.get('/channel/:id.m3u8', async (req, res) => {
 
 
 
+    // Prioritize HLS (.m3u8 / index.txt / .smil) over raw TS streams so we never buffer endless TS video
+    urlsToTry.sort((a, b) => (isRawTsStream(a) ? 1 : 0) - (isRawTsStream(b) ? 1 : 0));
+
     for (let i = 0; i < urlsToTry.length; i++) {
-
-
 
         const targetUrl = urlsToTry[i];
 
-
-
-        const hasHls = urlsToTry.some(u => !isRawTsStream(u));
-
-
-
-        if (isRawTsStream(targetUrl) && !hasHls) {
-
-
-
-            return res.redirect('/proxy?url=' + encodeURIComponent(targetUrl));
-
-
-
+        if (isRawTsStream(targetUrl)) {
+            const rawWorks = await testStreamUrl(targetUrl, 2500);
+            if (rawWorks) {
+                markSourceSuccess(channelId, targetUrl);
+                return res.redirect('/proxy?url=' + encodeURIComponent(targetUrl));
+            }
+            markSourceFailed(targetUrl);
+            continue;
         }
-
-
 
         try {
 
-
-
             const u = new URL(targetUrl);
-
-
 
             const headers = getHeadersForUrl(targetUrl, u);
 
-
-
             const response = await axios({
-
-
 
                 method: 'get',
 
-
-
                 url: targetUrl,
-
-
 
                 headers: headers,
 
+                timeout: 5000,
 
+                signal: AbortSignal.timeout(5000),
 
-                timeout: 7000,
-
-
+                maxContentLength: 5 * 1024 * 1024,
 
                 httpAgent: httpAgent,
 
-
-
                 httpsAgent: httpsAgent,
 
-
-
                 validateStatus: (status) => status >= 200 && status < 300
-
-
 
             });
 
@@ -3610,13 +3623,31 @@ app.get('/channel/:id.m3u8', async (req, res) => {
         }
     }
 
-    // Universal Failover for all channels (test remaining candidate URLs)
-    for (const altUrl of (ch.urls || [])) {
-        if (!urlsToTry.includes(altUrl)) {
-            try {
-                const u = new URL(altUrl);
-                const headers = getHeadersForUrl(altUrl, u);
-                const altResp = await axios.get(altUrl, { headers, timeout: 3000, httpAgent, httpsAgent });
+    // Universal Failover for all channels (test remaining candidate URLs, HLS first)
+    const remainingAlts = (ch.urls || [])
+        .filter(u => u && !urlsToTry.includes(u))
+        .sort((a, b) => (isRawTsStream(a) ? 1 : 0) - (isRawTsStream(b) ? 1 : 0));
+
+    for (const altUrl of remainingAlts) {
+        if (isRawTsStream(altUrl)) {
+            const rawWorks = await testStreamUrl(altUrl, 2500);
+            if (rawWorks) {
+                markSourceSuccess(channelId, altUrl);
+                return res.redirect('/proxy?url=' + encodeURIComponent(altUrl));
+            }
+            continue;
+        }
+        try {
+            const u = new URL(altUrl);
+            const headers = getHeadersForUrl(altUrl, u);
+            const altResp = await axios.get(altUrl, {
+                headers,
+                timeout: 3000,
+                signal: AbortSignal.timeout(3000),
+                maxContentLength: 5 * 1024 * 1024,
+                httpAgent,
+                httpsAgent
+            });
                 const bodyStr = altResp.data.toString('utf-8');
                 if (bodyStr.includes('#EXTM3U')) {
                     console.log(`[Channel] Universal emergency recovery succeeded for ${channelId} with alternative URL.`);
@@ -3643,7 +3674,6 @@ app.get('/channel/:id.m3u8', async (req, res) => {
                     return res.send(rewritten);
                 }
             } catch (err) {}
-        }
     }
 
     const cachedManifest = manifestCache.get(channelId);
@@ -7932,6 +7962,10 @@ app.get('/', (req, res) => {
 
 
 
+                        <button id="btn-next-source-row" class="tool-btn" onclick="switchBackupSource()" title="Sıradaki Yedek Kanala Geç" style="background: rgba(245, 158, 11, 0.18); border-color: rgba(245, 158, 11, 0.55); color: #fbbf24;">
+                            <span>⏭ Yedek Kanal</span>
+                        </button>
+
                         <button id="btn-refresh-row" class="tool-btn" onclick="manualRefreshChannels()" title="Yayın Kaynaklarını Canlı Yenile">
 
 
@@ -8251,6 +8285,38 @@ app.get('/', (req, res) => {
         }
 
 
+
+        function switchBackupSource() {
+            if (!currentChannel) return;
+            const btn = document.getElementById('btn-next-source-row');
+            if (btn) {
+                btn.disabled = true;
+                btn.querySelector('span').textContent = '⏳ Geçiliyor…';
+            }
+            statusEl.textContent = 'Yedek kanala geçiliyor…';
+            statusEl.style.color = '#fbbf24';
+
+            fetch('/api/channels/' + encodeURIComponent(currentChannel.id) + '/next-source', { method: 'POST' })
+                .then(r => r.json())
+                .then(data => {
+                    if (data && data.success) {
+                        playChannel(currentChannel, true);
+                    } else {
+                        statusEl.textContent = (data && data.message) ? data.message : 'Yedek kaynak yok';
+                    }
+                })
+                .catch(() => {
+                    playChannel(currentChannel, true);
+                })
+                .finally(() => {
+                    if (btn) {
+                        setTimeout(() => {
+                            btn.disabled = false;
+                            btn.querySelector('span').textContent = '⏭ Yedek Kanal';
+                        }, 1000);
+                    }
+                });
+        }
 
         function attemptAutoplay() {
 
@@ -8664,13 +8730,9 @@ app.get('/', (req, res) => {
 
 
 
-        function playChannel(ch) {
-
-
+        function playChannel(ch, forceReload) {
 
             if (!ch) return;
-
-
 
             currentChannel = ch;
 
@@ -8736,7 +8798,7 @@ app.get('/', (req, res) => {
 
 
 
-            const streamUrl = '/channel/' + encodeURIComponent(ch.id) + '.m3u8';
+            const streamUrl = '/channel/' + encodeURIComponent(ch.id) + '.m3u8' + (forceReload ? ('?sw=' + Date.now()) : '');
 
 
 
@@ -10285,17 +10347,8 @@ function scheduleNextUniversalRefresh() {
     }, intervalMs);
 }
 
-// Initial refresh after server startup (5s) then start dynamic scheduler
-setTimeout(async () => {
-    try {
-        console.log('[StartupRefresh] Running initial startup refresh...');
-        await refreshAllChannels();
-    } catch (err) {
-        console.error('[StartupRefresh] Error:', err.message);
-    } finally {
-        scheduleNextUniversalRefresh();
-    }
-}, 5000);
+// Background scanning is handled by external cron channel_scanner.js to protect 1GB RAM and prevent overwriting verified_channels.json.
+console.log('[Startup] Cron-based channel_scanner active; in-process UniversalRefresh auto-scheduler disabled.');
 
 
 

@@ -387,9 +387,10 @@
                         android:layout_height="44dp"
                         android:paddingStart="14dp"
                         android:paddingEnd="14dp"
-                        android:text="Yedek Kaynak"
+                        android:text="⏭ Yedek Kanal"
                         android:textColor="#FBBF24"
                         android:textSize="13sp"
+                        android:textStyle="bold"
                         android:background="@drawable/player_btn_modern"
                         android:layout_marginStart="8dp" />
 

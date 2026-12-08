@@ -2395,7 +2395,8 @@ public final class PlayerActivity extends Activity {
 
         if (btnNextSource != null) {
 
-            btnNextSource.setVisibility(fallbackList.isEmpty() ? View.GONE : View.VISIBLE);
+            boolean isGatewayChannel = url != null && url.contains("/channel/") && url.contains(".m3u8");
+            btnNextSource.setVisibility((fallbackList.isEmpty() && !isGatewayChannel) ? View.GONE : View.VISIBLE);
 
         }
 
@@ -2404,6 +2405,75 @@ public final class PlayerActivity extends Activity {
 
 
     private void nextSource() {
+
+        if (url != null && url.contains("/channel/") && url.contains(".m3u8")) {
+            final String currentUrl = url;
+            int chIdx = currentUrl.indexOf("/channel/");
+            int m3u8Idx = currentUrl.indexOf(".m3u8", chIdx);
+            if (chIdx > 0 && m3u8Idx > chIdx + 9) {
+                final String origin = currentUrl.substring(0, chIdx);
+                final String channelId = currentUrl.substring(chIdx + 9, m3u8Idx);
+                if (btnNextSource != null) btnNextSource.setEnabled(false);
+                playerStatusBadge.setText("Yedek kanala geçiliyor…");
+                showHud("⏭ Yedek Kanal");
+
+                new Thread(() -> {
+                    boolean switched = false;
+                    String msg = "Alternatif kaynak bulunamadı";
+                    try {
+                        java.net.URL apiUrl = new java.net.URL(origin + "/api/channels/" + java.net.URLEncoder.encode(channelId, "UTF-8") + "/next-source");
+                        java.net.HttpURLConnection conn = (java.net.HttpURLConnection) apiUrl.openConnection();
+                        conn.setRequestMethod("POST");
+                        conn.setConnectTimeout(4000);
+                        conn.setReadTimeout(4000);
+                        int code = conn.getResponseCode();
+                        java.io.InputStream is = (code >= 200 && code < 400) ? conn.getInputStream() : conn.getErrorStream();
+                        if (is != null) {
+                            byte[] buf = new byte[1024];
+                            int n = is.read(buf);
+                            is.close();
+                            if (n > 0) {
+                                JSONObject json = new JSONObject(new String(buf, 0, n, "UTF-8"));
+                                switched = json.optBoolean("success", false);
+                                if (!switched && json.has("message")) msg = json.optString("message");
+                            }
+                        }
+                        conn.disconnect();
+                    } catch (Exception ignored) {}
+
+                    final boolean ok = switched;
+                    final String toastMsg = msg;
+                    runOnUiThread(() -> {
+                        if (btnNextSource != null) btnNextSource.setEnabled(true);
+                        if (closing || isFinishing() || isDestroyed()) return;
+                        if (ok) {
+                            url = origin + "/channel/" + channelId + ".m3u8?sw=" + System.currentTimeMillis();
+                            liveRecovery.reset();
+                            position = 0;
+                            shouldPlay = true;
+                            if (player != null) {
+                                fastSwitchToChannel(url);
+                            } else {
+                                release();
+                                initialize();
+                            }
+                            updateNextSourceButton();
+                        } else if (!fallbackList.isEmpty()) {
+                            nextLocalFallbackSource();
+                        } else {
+                            Toast.makeText(this, toastMsg, Toast.LENGTH_SHORT).show();
+                        }
+                    });
+                }).start();
+                return;
+            }
+        }
+
+        nextLocalFallbackSource();
+
+    }
+
+    private void nextLocalFallbackSource() {
 
         while (!fallbackList.isEmpty()) {
 
