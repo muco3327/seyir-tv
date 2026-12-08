@@ -206,13 +206,15 @@
                 android:textSize="13sp"
                 android:textStyle="bold"
                 android:background="@drawable/player_btn_modern"
-                android:layout_marginEnd="8dp" />
+                android:layout_marginEnd="8dp"
+                android:visibility="gone" />
 
             <!-- Quick Exit Button -->
             <Button
                 android:id="@+id/btn_top_close"
                 android:layout_width="44dp"
                 android:layout_height="44dp"
+                android:visibility="gone"
                 android:text="✕"
                 android:textColor="#FFFFFF"
                 android:textSize="17sp"
@@ -286,113 +288,119 @@
                     <Button
                         android:id="@+id/btn_channels"
                         android:layout_width="wrap_content"
-                        android:layout_height="44dp"
-                        android:paddingStart="16dp"
-                        android:paddingEnd="16dp"
+                        android:layout_height="35dp"
+                        android:paddingStart="13dp"
+                        android:paddingEnd="13dp"
                         android:text="Kanallar"
                         android:textColor="#FFFFFF"
-                        android:textSize="13sp"
+                        android:textSize="11sp"
                         android:textStyle="bold"
                         android:background="@drawable/player_btn_modern" />
 
                     <Button
                         android:id="@+id/btn_prev_channel"
                         android:layout_width="wrap_content"
-                        android:layout_height="44dp"
-                        android:paddingStart="14dp"
-                        android:paddingEnd="14dp"
+                        android:layout_height="35dp"
+                        android:paddingStart="11dp"
+                        android:paddingEnd="11dp"
                         android:text="Önceki"
                         android:textColor="#FFFFFF"
-                        android:textSize="13sp"
+                        android:textSize="11sp"
                         android:background="@drawable/player_btn_modern"
-                        android:layout_marginStart="8dp" />
+                        android:layout_marginStart="6dp"
+                        android:visibility="gone" />
 
                     <Button
                         android:id="@+id/btn_rewind"
                         android:layout_width="wrap_content"
-                        android:layout_height="44dp"
-                        android:paddingStart="14dp"
-                        android:paddingEnd="14dp"
+                        android:layout_height="35dp"
+                        android:paddingStart="11dp"
+                        android:paddingEnd="11dp"
                         android:text="10s Geri"
                         android:textColor="#FFFFFF"
-                        android:textSize="13sp"
+                        android:textSize="11sp"
                         android:background="@drawable/player_btn_modern"
-                        android:layout_marginStart="8dp" />
+                        android:layout_marginStart="6dp"
+                        android:visibility="gone" />
 
                     <Button
                         android:id="@+id/btn_play_pause"
                         android:layout_width="wrap_content"
-                        android:layout_height="44dp"
-                        android:paddingStart="20dp"
-                        android:paddingEnd="20dp"
+                        android:layout_height="35dp"
+                        android:paddingStart="16dp"
+                        android:paddingEnd="16dp"
                         android:text="Duraklat"
                         android:textColor="#FFFFFF"
-                        android:textSize="14sp"
+                        android:textSize="11sp"
                         android:textStyle="bold"
                         android:background="@drawable/player_btn_modern"
-                        android:layout_marginStart="8dp" />
+                        android:layout_marginStart="6dp" />
 
                     <Button
                         android:id="@+id/btn_forward"
                         android:layout_width="wrap_content"
-                        android:layout_height="44dp"
-                        android:paddingStart="14dp"
-                        android:paddingEnd="14dp"
+                        android:layout_height="35dp"
+                        android:paddingStart="11dp"
+                        android:paddingEnd="11dp"
                         android:text="10s İleri"
                         android:textColor="#FFFFFF"
-                        android:textSize="13sp"
+                        android:textSize="11sp"
                         android:background="@drawable/player_btn_modern"
-                        android:layout_marginStart="8dp" />
+                        android:layout_marginStart="6dp"
+                        android:visibility="gone" />
 
                     <Button
                         android:id="@+id/btn_next_channel"
                         android:layout_width="wrap_content"
-                        android:layout_height="44dp"
-                        android:paddingStart="14dp"
-                        android:paddingEnd="14dp"
+                        android:layout_height="35dp"
+                        android:paddingStart="11dp"
+                        android:paddingEnd="11dp"
                         android:text="Sonraki"
                         android:textColor="#FFFFFF"
-                        android:textSize="13sp"
+                        android:textSize="11sp"
                         android:background="@drawable/player_btn_modern"
-                        android:layout_marginStart="8dp" />
+                        android:layout_marginStart="6dp"
+                        android:visibility="gone" />
 
                     <Button
                         android:id="@+id/btn_quality"
                         android:layout_width="wrap_content"
-                        android:layout_height="44dp"
-                        android:paddingStart="14dp"
-                        android:paddingEnd="14dp"
+                        android:layout_height="35dp"
+                        android:paddingStart="11dp"
+                        android:paddingEnd="11dp"
                         android:text="1080p FHD"
                         android:textColor="#38BDF8"
-                        android:textSize="13sp"
+                        android:textSize="11sp"
                         android:textStyle="bold"
                         android:background="@drawable/player_btn_modern"
-                        android:layout_marginStart="8dp" />
+                        android:layout_marginStart="6dp"
+                        android:visibility="gone" />
 
                     <Button
                         android:id="@+id/btn_resize"
                         android:layout_width="wrap_content"
-                        android:layout_height="44dp"
-                        android:paddingStart="14dp"
-                        android:paddingEnd="14dp"
+                        android:layout_height="35dp"
+                        android:paddingStart="11dp"
+                        android:paddingEnd="11dp"
                         android:text="Sığdır"
                         android:textColor="#FFFFFF"
-                        android:textSize="13sp"
+                        android:textSize="11sp"
                         android:background="@drawable/player_btn_modern"
-                        android:layout_marginStart="8dp" />
+                        android:layout_marginStart="6dp"
+                        android:visibility="gone" />
 
                     <Button
                         android:id="@+id/btn_next_source"
                         android:layout_width="wrap_content"
-                        android:layout_height="44dp"
-                        android:paddingStart="14dp"
-                        android:paddingEnd="14dp"
-                        android:text="⏭ Yedek Kanal"
+                        android:layout_height="35dp"
+                        android:paddingStart="13dp"
+                        android:paddingEnd="13dp"
+                        android:text="Kaynak Değiştir"
                         android:textColor="#FBBF24"
-                        android:textSize="13sp"
+                        android:textSize="11sp"
                         android:textStyle="bold"
                         android:background="@drawable/player_btn_modern"
-                        android:layout_marginStart="8dp" />
+                        android:layout_marginStart="6dp" />
 
                     <Button
                         android:id="@+id/btn_lock"

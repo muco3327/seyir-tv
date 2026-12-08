@@ -74,9 +74,9 @@ public final class AppUpdater {
         if (activity == null || activity.isFinishing()) return;
         updateChecks.execute(() -> {
             try {
-                String raw = fetchJson(PRIMARY_VERSION_URL);
+                String raw = fetchJson(FALLBACK_VERSION_URL);
                 if (raw == null || raw.trim().isEmpty()) {
-                    raw = fetchJson(FALLBACK_VERSION_URL);
+                    raw = fetchJson(PRIMARY_VERSION_URL);
                 }
                 if (raw == null || raw.trim().isEmpty()) {
                     throw new Exception("Güncelleme sunucusuna ulaşılamadı.");
